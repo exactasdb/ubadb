@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 792" width="760" height="792" role="img"
+     aria-label="Arquitectura de UBADB: qué módulo depende de cuál"
+     font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5">
+  <defs>
+    <marker id="flecha" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#475569"/>
+    </marker>
+    <filter id="sombra" x="-10%" y="-10%" width="120%" height="140%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2.5" flood-color="#0f172a" flood-opacity="0.16"/>
+    </filter>
+  </defs>
+
+  <rect width="760" height="792" fill="#ffffff"/>
+  <text x="24" y="30" font-size="15" font-weight="700" fill="#0f172a">Toda página pasa por el buffer pool y todo cambio se registra antes en el log</text>
+
+  <!-- Capas -->
+  <rect x="16" y="120" width="728" height="116" rx="12" fill="#eff6ff" stroke="#bfdbfe"/>
+  <rect x="16" y="248" width="728" height="124" rx="12" fill="#f0fdf4" stroke="#bbf7d0"/>
+  <rect x="16" y="384" width="728" height="344" rx="12" fill="#fff7ed" stroke="#fed7aa"/>
+  <g font-size="11" font-weight="700" letter-spacing="0.5">
+    <text x="86" y="138" fill="#1d4ed8">PROCESAMIENTO DE CONSULTAS</text>
+    <text x="48" y="266" fill="#15803d">DATOS Y TRANSACCIONES</text>
+    <text x="48" y="402" fill="#c2410c">ALMACENAMIENTO Y LOG</text>
+  </g>
+
+  <!-- Engine -->
+  <g filter="url(#sombra)"><rect x="24" y="48" width="712" height="56" rx="8" fill="#1e293b"/></g>
+  <text x="380" y="70" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff">Engine: Database y Session</text>
+  <text x="380" y="90" text-anchor="middle" fill="#cbd5e1">Session ejecuta cada sentencia y maneja su transacción; Database crea y conecta los módulos al abrir la base</text>
+
+  <!-- Conectores (A depende de B) -->
+  <g fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#flecha)">
+    <path d="M70 104V152"/>
+    <path d="M322 104V152"/>
+    <path d="M574 104V152"/>
+    <path d="M30 104V316H40"/>
+    <path d="M292 188H232"/>
+    <path d="M484 188H544"/>
+    <path d="M388 224V280"/>
+    <path d="M600 224V262H440V280"/>
+    <path d="M680 224V280"/>
+    <path d="M484 316H544"/>
+    <path d="M484 340H514V430H544"/>
+    <path d="M232 338H270V396H340V416"/>
+    <path d="M216 352V416"/>
+    <path d="M232 452H292"/>
+    <path d="M544 464H484"/>
+    <path d="M544 556H510V476H484"/>
+    <path d="M640 488V528"/>
+    <path d="M640 600V640"/>
+    <path d="M136 488V584H544"/>
+  </g>
+  <g font-style="italic" fill="#475569">
+    <text x="262" y="180" text-anchor="middle">AST</text>
+    <text x="514" y="180" text-anchor="middle">crea</text>
+    <text x="380" y="258" text-anchor="end">busca tablas</text>
+    <text x="520" y="256" text-anchor="middle">lee filas</text>
+    <text x="672" y="256" text-anchor="end">IndexScan</text>
+    <text x="222" y="392">deshace</text>
+    <text x="305" y="390" text-anchor="middle">COMMIT</text>
+    <text x="502" y="524" text-anchor="end">regla WAL</text>
+    <text x="148" y="576">redo y undo de páginas</text>
+  </g>
+
+  <!-- Cajas -->
+  <g filter="url(#sombra)" stroke-width="1.4">
+    <rect x="40" y="152" width="192" height="72" rx="8" fill="#ffffff" stroke="#60a5fa"/>
+    <rect x="292" y="152" width="192" height="72" rx="8" fill="#ffffff" stroke="#60a5fa"/>
+    <rect x="544" y="152" width="192" height="72" rx="8" fill="#ffffff" stroke="#60a5fa"/>
+    <rect x="40" y="280" width="192" height="72" rx="8" fill="#ffffff" stroke="#4ade80"/>
+    <rect x="292" y="280" width="192" height="72" rx="8" fill="#ffffff" stroke="#4ade80"/>
+    <rect x="544" y="280" width="192" height="72" rx="8" fill="#ffffff" stroke="#4ade80"/>
+    <rect x="40" y="416" width="192" height="72" rx="8" fill="#ffffff" stroke="#fb923c"/>
+    <rect x="292" y="416" width="192" height="72" rx="8" fill="#ffedd5" stroke="#ea580c" stroke-width="2.4"/>
+    <rect x="544" y="416" width="192" height="72" rx="8" fill="#ffffff" stroke="#fb923c"/>
+    <rect x="544" y="528" width="192" height="72" rx="8" fill="#ffedd5" stroke="#ea580c" stroke-width="2.4"/>
+    <rect x="544" y="640" width="192" height="72" rx="8" fill="#ffffff" stroke="#fb923c"/>
+  </g>
+
+  <g text-anchor="middle">
+    <g font-size="13" font-weight="700" fill="#0f172a">
+      <text x="136" y="176">Sql</text>
+      <text x="388" y="176">Planning</text>
+      <text x="640" y="176">Execution</text>
+      <text x="136" y="304">Transactions</text>
+      <text x="388" y="304">Catalog</text>
+      <text x="640" y="304">Index</text>
+      <text x="136" y="440">Recovery</text>
+      <text x="388" y="440">Wal</text>
+      <text x="640" y="440">Storage</text>
+      <text x="640" y="552">Buffer</text>
+      <text x="640" y="664">Storage: DiskManager</text>
+    </g>
+    <g fill="#475569">
+      <text x="136" y="194">Lexer y Parser</text>
+      <text x="136" y="210">Texto SQL a árbol (AST)</text>
+      <text x="388" y="194">Planner y Optimizer</text>
+      <text x="388" y="210">PhysicalPlanner</text>
+      <text x="640" y="194">Operadores Open/Next/Close</text>
+      <text x="640" y="210">y ExprCompiler</text>
+      <text x="136" y="322">LockManager: 2PL estricto</text>
+      <text x="136" y="338">TransactionManager</text>
+      <text x="388" y="322">Table: heap file + índices</text>
+      <text x="388" y="338">Restricciones, catalog.json</text>
+      <text x="640" y="322">BPlusTree: clave a RID,</text>
+      <text x="640" y="338">en memoria</text>
+      <text x="136" y="458">RecoveryManager: análisis,</text>
+      <text x="136" y="474">redo y undo con CLR</text>
+      <text x="388" y="458">LogManager: registros con</text>
+      <text x="388" y="474">LSN en wal.log</text>
+      <text x="640" y="458">HeapFile y SlottedPage:</text>
+      <text x="640" y="474">registros dentro de páginas</text>
+      <text x="640" y="570">BufferPool: frames, pins y</text>
+      <text x="640" y="586">política de reemplazo</text>
+      <text x="640" y="682">Páginas de 4096 bytes en</text>
+      <text x="640" y="698">archivos table_N.dat</text>
+    </g>
+  </g>
+
+  <!-- Leyenda -->
+  <path d="M40 748H76" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#flecha)"/>
+  <text x="86" y="752" fill="#475569">A depende de B: llama a sus métodos o usa sus tipos</text>
+  <rect x="40" y="762" width="36" height="14" rx="4" fill="#ffedd5" stroke="#ea580c" stroke-width="2"/>
+  <text x="86" y="773" fill="#475569">Paso obligado: toda página pasa por Buffer y todo cambio se escribe antes en Wal</text>
+</svg>
