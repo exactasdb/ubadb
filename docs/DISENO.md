@@ -474,4 +474,4 @@ Las simplificaciones del diseño son deliberadas: mantienen cada módulo corto y
 | Ejecución | `Sort`, `HashJoin` y `HashAggregate` trabajan en memoria | Un operador nuevo que herede de `Operator` |
 | SQL | Sin subconsultas, outer joins, claves foráneas ni claves compuestas | `Parser`, `Ast` y `Planner` |
 
-El motor se probó en Windows con .NET 8. No usa nada específico de esa plataforma, pero su funcionamiento en Linux y macOS no está verificado.
+
