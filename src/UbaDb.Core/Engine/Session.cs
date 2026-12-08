@@ -206,13 +206,17 @@ public sealed class Session
         // Primero se determinan TODAS las filas a modificar y recién después se modifican. Si se
         // hiciera al mismo tiempo, el scan podría volver a encontrarse con una fila que él mismo
         // acaba de mover ("problema de Halloween").
+        // La unicidad se verifica sobre el estado final de la sentencia, no fila por fila.
         var targets = FindTargets(table, update.Where);
-        foreach (var (rid, row) in targets)
-        {
-            var newRow = (object?[])row.Clone();
-            foreach (var (column, eval) in sets) newRow[column] = eval(row);
-            table.Update(txn, rid, row, newRow);
-        }
+        var changes = targets
+            .Select(t =>
+            {
+                var newRow = (object?[])t.Row.Clone();
+                foreach (var (column, eval) in sets) newRow[column] = eval(t.Row);
+                return (t.Rid, OldRow: t.Row, NewValues: newRow);
+            })
+            .ToList();
+        table.UpdateMany(txn, changes);
         return Message($"{targets.Count} fila(s) modificada(s)", targets.Count);
     }
 
@@ -259,7 +263,13 @@ public sealed class Session
         if (create.Columns.Count(c => c.PrimaryKey) > 1)
             throw new DbException("Sólo se admite una columna como PRIMARY KEY; las claves compuestas todavía no están implementadas");
 
-        _db.CreateTable(create);
+        // Database vuelve a comprobar el nombre dentro del lock del catálogo: entre la
+        // comprobación de arriba y este punto otra sesión pudo haber creado la tabla.
+        if (_db.CreateTable(create) is null)
+        {
+            if (create.IfNotExists) return Message($"La tabla '{create.Name}' ya existe");
+            throw new DbException($"Ya existe una tabla llamada '{create.Name}'");
+        }
         return Message($"Tabla '{create.Name}' creada");
     }
 

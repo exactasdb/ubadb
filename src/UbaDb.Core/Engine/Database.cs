@@ -77,6 +77,10 @@ public sealed class Database : IDisposable
         Transactions = new TransactionManager(Log, Locks, Recovery) { OnUndo = OnUndo };
         _catalog = CatalogData.Load(_catalogPath);
 
+        // Un Id de tabla no se reutiliza nunca, aunque el catálogo haya quedado atrás de los
+        // archivos (por ejemplo, una caída entre crear el archivo y guardar el catálogo).
+        _catalog.NextTableId = Math.Max(_catalog.NextTableId, Disk.MaxFileId() + 1);
+
         // 1. Recuperación: deja los archivos de datos en un estado consistente.
         LastRecovery = Recovery.Recover();
         Buffer.FlushAll();
@@ -122,10 +126,16 @@ public sealed class Database : IDisposable
         }
     }
 
-    internal Table CreateTable(CreateTableStmt stmt)
+    /// <summary>
+    /// Crea la tabla. Devuelve null si ya existe una con ese nombre: la comprobación se hace
+    /// acá, dentro del lock del catálogo, para que dos sesiones no creen la misma tabla.
+    /// </summary>
+    internal Table? CreateTable(CreateTableStmt stmt)
     {
         lock (_catalogSync)
         {
+            if (_tables.ContainsKey(stmt.Name)) return null;
+
             var def = new TableDef
             {
                 Id = _catalog.NextTableId++,
@@ -149,7 +159,15 @@ public sealed class Database : IDisposable
             foreach (var index in def.Indexes) table.BuildIndex(index);
 
             _catalog.Tables.Add(def);
-            _catalog.Save(_catalogPath);
+            try
+            {
+                _catalog.Save(_catalogPath);
+            }
+            catch
+            {
+                _catalog.Tables.Remove(def); // el catálogo en memoria no debe adelantarse al de disco
+                throw;
+            }
             _tables[def.Name] = table;
             return table;
         }
@@ -171,6 +189,13 @@ public sealed class Database : IDisposable
     {
         lock (_catalogSync)
         {
+            // El nombre de un índice es único en toda la base, pero el lock X que tomó la sesión
+            // es solo sobre esta tabla: la comprobación tiene que hacerse dentro de este lock.
+            if (_tables.Values.Any(t => t.Def.Indexes.Any(i => i.Name.Equals(index.Name, StringComparison.OrdinalIgnoreCase))))
+                throw new DbException($"Ya existe un índice llamado '{index.Name}'");
+            if (table.IndexOn(index.Column) is { } existing)
+                throw new DbException($"La columna '{index.Column}' ya está indexada por '{existing.Name}'");
+
             table.BuildIndex(index); // puede fallar si es UNIQUE y hay valores repetidos
             table.Def.Indexes.Add(index);
             _catalog.Save(_catalogPath);

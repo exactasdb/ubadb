@@ -126,8 +126,17 @@ public sealed class BPlusTree
 
     // ---------- Inserción ----------
 
-    public void Insert(object key, RecordId rid)
+    /// <summary>
+    /// Agrega la entrada (clave, rid). Si ya existía no hace nada y devuelve false: así un
+    /// error de sincronización entre la tabla y el índice no duplica entradas.
+    /// </summary>
+    public bool Insert(object key, RecordId rid)
     {
+        var leaf = FindLeaf(key);
+        int pos = LowerBound(leaf.Keys, key);
+        if (pos < leaf.Keys.Count && Values.Compare(leaf.Keys[pos], key) == 0 && leaf.Rids[pos].Contains(rid))
+            return false;
+
         var split = InsertInto(_root, key, rid);
         if (split is not null)
         {
@@ -140,6 +149,7 @@ public sealed class BPlusTree
             Height++;
         }
         EntryCount++;
+        return true;
     }
 
     /// <summary>Inserta en el subárbol. Si el nodo se divide, devuelve la clave separadora y el nuevo hermano derecho.</summary>

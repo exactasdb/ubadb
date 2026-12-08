@@ -52,9 +52,15 @@ public sealed class CatalogData
 
     public void Save(string path)
     {
-        // Se escribe en un archivo temporal y se renombra, para que el reemplazo sea atómico.
+        // Se escribe en un archivo temporal, se fuerza a disco y recién entonces se renombra.
+        // Sin el fsync, una caída del sistema operativo podría dejar el renombre hecho pero el
+        // contenido sin escribir, es decir, un catalog.json vacío o truncado.
         string tmp = path + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOptions));
+        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            fs.Write(JsonSerializer.SerializeToUtf8Bytes(this, JsonOptions));
+            fs.Flush(flushToDisk: true);
+        }
         File.Move(tmp, path, overwrite: true);
     }
 }

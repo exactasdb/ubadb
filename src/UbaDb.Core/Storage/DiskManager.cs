@@ -39,11 +39,32 @@ public sealed class DiskManager : IDisposable
         lock (_sync) return _files.ContainsKey(fileId) || File.Exists(PathFor(fileId));
     }
 
+    /// <summary>
+    /// Crea el archivo de una tabla nueva. Falla si ya existe, en lugar de vaciarlo: un archivo
+    /// existente puede tener datos confirmados que el catálogo todavía no registra.
+    /// </summary>
     public void CreateFile(int fileId)
     {
         lock (_sync)
         {
-            _files[fileId] = new FileStream(PathFor(fileId), FileMode.Create, FileAccess.ReadWrite, FileShare.Read);
+            var path = PathFor(fileId);
+            if (File.Exists(path)) throw new DbException($"Ya existe el archivo de datos {path}");
+            _files[fileId] = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read);
+        }
+    }
+
+    /// <summary>Mayor número de archivo de tabla presente en el directorio (0 si no hay ninguno).</summary>
+    public int MaxFileId()
+    {
+        lock (_sync)
+        {
+            int max = 0;
+            foreach (var path in Directory.EnumerateFiles(_directory, "table_*.dat"))
+            {
+                var name = Path.GetFileNameWithoutExtension(path);
+                if (int.TryParse(name.AsSpan("table_".Length), out int id) && id > max) max = id;
+            }
+            return max;
         }
     }
 

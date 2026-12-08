@@ -61,11 +61,17 @@ public sealed class Table
 
     // ---------- Modificación ----------
 
+    // Invariante que necesita el ROLLBACK: cada operación sobre el heap file (que deja un
+    // registro en el log) va seguida de inmediato por su cambio en los índices. Así, si algo
+    // falla a mitad de camino, UndoIndexChanges deshace exactamente los cambios de índice que
+    // se llegaron a aplicar. Por eso todas las validaciones se hacen antes de tocar el heap.
+
     public RecordId Insert(Transaction txn, object?[] values)
     {
         var row = Validate(values);
-        CheckUnique(row, oldRow: null);
-        var rid = Heap.Insert(txn, RowSerializer.Serialize(row, _types));
+        var data = Encode(row);
+        CheckUnique(new[] { (Rid: (RecordId?)null, OldRow: (object?[]?)null, NewRow: row) });
+        var rid = Heap.Insert(txn, data);
         AddToIndexes(row, rid);
         return rid;
     }
@@ -76,21 +82,54 @@ public sealed class Table
         RemoveFromIndexes(row, rid);
     }
 
-    public void Update(Transaction txn, RecordId rid, object?[] oldRow, object?[] newValues)
-    {
-        var newRow = Validate(newValues);
-        CheckUnique(newRow, oldRow);
-        var data = RowSerializer.Serialize(newRow, _types);
+    public void Update(Transaction txn, RecordId rid, object?[] oldRow, object?[] newValues) =>
+        UpdateMany(txn, new[] { (rid, oldRow, newValues) });
 
-        var newRid = rid;
-        if (!Heap.Update(txn, rid, data))
+    /// <summary>
+    /// Modifica varias filas como una sola sentencia. Las restricciones UNIQUE se verifican
+    /// sobre el estado final, como pide SQL: <c>UPDATE t SET id = id + 1</c> es válido aunque
+    /// en un estado intermedio dos filas tengan la misma clave.
+    /// </summary>
+    public void UpdateMany(Transaction txn, IReadOnlyList<(RecordId Rid, object?[] OldRow, object?[] NewValues)> changes)
+    {
+        // 1. Validar y serializar todo antes de modificar nada.
+        var prepared = changes
+            .Select(c =>
+            {
+                var newRow = Validate(c.NewValues);
+                return (c.Rid, c.OldRow, NewRow: newRow, Data: Encode(newRow));
+            })
+            .ToList();
+        CheckUnique(prepared.Select(p => (Rid: (RecordId?)p.Rid, OldRow: (object?[]?)p.OldRow, p.NewRow)).ToList());
+
+        // 2. Aplicar fila por fila. Los árboles B+ admiten varios RID por clave, así que un
+        //    estado intermedio con claves repetidas no es un problema.
+        foreach (var (rid, oldRow, newRow, data) in prepared)
         {
-            // No entra en su página: se mueve a otra (cambia el RID).
+            if (Heap.Update(txn, rid, data))
+            {
+                RemoveFromIndexes(oldRow, rid);
+                AddToIndexes(newRow, rid);
+                continue;
+            }
+
+            // No entra en su página: se mueve a otra (cambia el RID). Cada paso del heap
+            // va seguido de su cambio en los índices (ver la invariante de arriba).
             Heap.Delete(txn, rid);
-            newRid = Heap.Insert(txn, data);
+            RemoveFromIndexes(oldRow, rid);
+            var newRid = Heap.Insert(txn, data);
+            AddToIndexes(newRow, newRid);
         }
-        RemoveFromIndexes(oldRow, rid);
-        AddToIndexes(newRow, newRid);
+    }
+
+    /// <summary>Serializa la fila y rechaza las que no entran en una página.</summary>
+    private byte[] Encode(object?[] row)
+    {
+        var data = RowSerializer.Serialize(row, _types);
+        if (data.Length > SlottedPage.MaxRecordSize)
+            throw new DbException(
+                $"La fila ocupa {data.Length} bytes y el máximo soportado es {SlottedPage.MaxRecordSize}");
+        return data;
     }
 
     private object?[] Validate(object?[] values)
@@ -109,20 +148,39 @@ public sealed class Table
         return row;
     }
 
-    private void CheckUnique(object?[] newRow, object?[]? oldRow)
+    /// <summary>
+    /// Verifica los índices únicos sobre el estado que quedaría después de aplicar todos los
+    /// cambios. <c>Rid</c> es null para una fila nueva (INSERT). Las filas del lote se cuentan
+    /// con su clave nueva; el índice aporta solo las filas que el lote no modifica.
+    /// </summary>
+    private void CheckUnique(IReadOnlyList<(RecordId? Rid, object?[]? OldRow, object?[] NewRow)> changes)
     {
+        var touched = changes.Where(c => c.Rid is not null).Select(c => c.Rid!.Value).ToHashSet();
         foreach (var index in Def.Indexes.Where(i => i.Unique))
         {
             int col = ColumnIndex(index.Column);
-            var key = newRow[col];
-            if (key is null) continue; // los NULL no se indexan ni chocan entre sí
-            if (oldRow is not null && oldRow[col] is not null && Values.Compare(oldRow[col], key) == 0)
-                continue; // la clave no cambió
-            if (Indexes[index.Name].ContainsKey(key))
-                throw new ConstraintException(
-                    $"Clave duplicada: ya existe una fila con {Name}.{index.Column} = {Values.Format(key)} (índice '{index.Name}')");
+            var tree = Indexes[index.Name];
+
+            // Claves repetidas dentro del propio lote (los NULL no se indexan ni chocan entre sí).
+            var keys = changes.Select(c => c.NewRow[col]).Where(k => k is not null).Select(k => k!).ToList();
+            keys.Sort(Values.Compare);
+            for (int i = 1; i < keys.Count; i++)
+                if (Values.Compare(keys[i - 1], keys[i]) == 0) throw Duplicate(index, keys[i]);
+
+            // Claves que chocan con una fila que el lote no modifica.
+            foreach (var (_, oldRow, newRow) in changes)
+            {
+                var key = newRow[col];
+                if (key is null) continue;
+                if (oldRow is not null && oldRow[col] is not null && Values.Compare(oldRow[col], key) == 0)
+                    continue; // la clave no cambió
+                if (tree.Find(key).Any(rid => !touched.Contains(rid))) throw Duplicate(index, key);
+            }
         }
     }
+
+    private ConstraintException Duplicate(IndexDef index, object key) =>
+        new($"Clave duplicada: ya existe una fila con {Name}.{index.Column} = {Values.Format(key)} (índice '{index.Name}')");
 
     private void AddToIndexes(object?[] row, RecordId rid)
     {

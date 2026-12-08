@@ -1,6 +1,6 @@
 # UBADB — Documento de diseño
 
-Última actualización: 1 de diciembre de 2026.
+Última actualización: 8 de diciembre de 2026.
 
 UBADB es un motor relacional educativo en C# (.NET 8) organizado en diez módulos, uno por cada tema de un curso de Bases de Datos, más un módulo `Engine` que los conecta. Este documento describe qué hace cada módulo, cómo se conectan y qué formatos usan en disco.
 
@@ -302,7 +302,7 @@ Cada índice es un árbol B+ sobre una sola columna que asocia cada clave con lo
 | --- | --- |
 | `Find` | Baja desde la raíz con búsqueda binaria en cada nodo y devuelve los RID de la clave |
 | `Range` | Ubica la hoja del extremo inferior y avanza por las hojas enlazadas hasta superar el extremo superior |
-| `Insert` | Inserta en la hoja; si la clave ya existe, agrega el RID a su lista |
+| `Insert` | Inserta en la hoja; si la clave ya existe, agrega el RID a su lista, salvo que ya esté |
 | `Remove` | Quita el RID de la hoja y elimina la clave si su lista queda vacía; no fusiona ni redistribuye nodos |
 
 Cuando un nodo supera el orden, se divide en dos mitades. Al dividir una hoja, la primera clave de la mitad derecha se copia al padre. Al dividir un nodo interno, la clave del medio sube al padre y no queda en ninguna de las dos mitades. Si se divide la raíz, se crea una raíz nueva y el árbol gana un nivel.
@@ -329,20 +329,24 @@ El catálogo describe las tablas, columnas e índices y se guarda en `catalog.js
 | Columna | `Name`, `Type`, `NotNull`, `PrimaryKey` |
 | Índice | `Name`, `Column`, `Unique` |
 
-El `Id` de la tabla es también el número de su archivo de datos y nunca se reutiliza, de modo que un registro de log viejo no puede aplicarse a una tabla creada después. El archivo se reemplaza en forma atómica: se escribe una copia temporal y se renombra.
+El `Id` de la tabla es también el número de su archivo de datos y nunca se reutiliza, de modo que un registro de log viejo no puede aplicarse a una tabla creada después. Al abrir la base, `NextTableId` se lleva como mínimo al mayor `table_N.dat` presente más uno, por si el catálogo quedó atrás de los archivos; y `DiskManager.CreateFile` falla si el archivo ya existe en lugar de vaciarlo.
+
+El archivo se reemplaza en forma atómica: se escribe una copia temporal, se fuerza a disco con `fsync` y recién entonces se renombra. Sin ese `fsync`, una caída del sistema operativo podría dejar el renombre hecho y el contenido sin escribir.
+
+Las sentencias DDL comprueban los nombres (de tabla y de índice) dentro del lock del catálogo de `Database`, en el mismo paso en que lo modifican. Así dos sesiones no pueden crear a la vez dos tablas o dos índices con el mismo nombre.
 
 ### Modificación de datos
 
 `INSERT` y `UPDATE` siguen en `Table` los mismos pasos, en este orden; un `DELETE` solo hace los dos últimos:
 
-1. **Validar la fila.** Convierte cada valor al tipo de su columna y rechaza un `NULL` en una columna `NOT NULL` o de clave primaria.
-2. **Verificar unicidad.** Consulta cada índice único antes de tocar el heap file.
+1. **Validar la fila.** Convierte cada valor al tipo de su columna, rechaza un `NULL` en una columna `NOT NULL` o de clave primaria y rechaza una fila que serializada no entra en una página.
+2. **Verificar unicidad.** Consulta cada índice único antes de tocar el heap file. En un `UPDATE` la verificación se hace una sola vez, sobre el estado final de toda la sentencia, como pide SQL: `UPDATE t SET id = id + 1` es válido aunque en un estado intermedio dos filas tengan la misma clave.
 3. **Modificar el heap file.** La operación queda registrada en el log.
 4. **Actualizar los índices.** Agrega o quita la entrada de la fila en cada árbol B+.
 
 Un `UPDATE` intenta modificar la fila en su lugar. Si no entra en su página, la borra y la inserta en otra, y los índices pasan a apuntar al RID nuevo.
 
-Como los índices no están en el log, `Table.UndoIndexChanges` los corrige durante un `ROLLBACK`: recibe el registro original que se acaba de deshacer y aplica el cambio inverso sobre cada índice.
+Como los índices no están en el log, `Table.UndoIndexChanges` los corrige durante un `ROLLBACK`: recibe el registro original que se acaba de deshacer y aplica el cambio inverso sobre cada índice. Para que eso sea correcto se mantiene una invariante: cada operación sobre el heap file va seguida de inmediato por su cambio en los índices, también en los dos pasos del `UPDATE` que mueve la fila. Por eso todas las validaciones ocurren antes de tocar el heap: si una sentencia falla, los índices tienen exactamente los cambios que el `ROLLBACK` va a deshacer. Como defensa adicional, `BPlusTree.Insert` no agrega un RID que ya está en la lista de su clave.
 
 ## Análisis de SQL (`Sql/`)
 
